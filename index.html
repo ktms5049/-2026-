@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>4人専用 予定調整アプリ</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 750px; margin: 0 auto; padding: 10px; background: #f4f6f8; color: #333; }
+        .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 15px; }
+        .hidden { display: none; }
+        h1 { text-align: center; font-size: 1.3rem; margin-top: 0; color: #007bff; }
+        label { font-weight: bold; font-size: 0.9rem; display: block; margin-top: 10px; }
+        input[type="text"] { width: 100%; padding: 10px; margin-top: 5px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 5px; font-size: 1rem; }
+        button { width: 100%; padding: 12px; margin-top: 15px; background: #007bff; color: white; border: none; border-radius: 5px; font-weight: bold; font-size: 1rem; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        
+        .table-wrapper { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85rem; text-align: center; }
+        th, td { border: 1px solid #dee2e6; padding: 8px 4px; }
+        th { background: #e9ecef; }
+        .date-col { font-weight: bold; background: #f8f9fa; white-space: nowrap; text-align: left; padding-left: 8px; }
+        
+        .cell-btn { cursor: pointer; font-size: 1.1rem; font-weight: bold; user-select: none; border-radius: 4px; padding: 6px 0; }
+        .state-ok { background: #d4edda; color: #155724; }
+        .state-ng { background: #f8d7da; color: #721c24; }
+        .members-list { font-size: 0.75rem; color: #444; font-weight: normal; margin-top: 2px; line-height: 1.1; }
+    </style>
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, doc, onSnapshot, setDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        // 🔑 設定いただいたFirebaseキー情報
+        const firebaseConfig = {
+            apiKey: "AIzaSyA--WwOiffeXrZ8E9YMY5TeGKFtvy0ZOBM",
+            authDomain: "schedule-76d81.firebaseapp.com",
+            projectId: "schedule-76d81",
+            storageBucket: "schedule-76d81.firebasestorage.app",
+            messagingSenderId: "600080317915",
+            appId: "1:600080317915:web:dab9a7e762c8f0a9f1fbfe",
+            measurementId: "G-79KLGS6G59"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        const TIMES = ["21:00~", "22:00~", "23:00~", "24:00~"];
+        let currentUser = "";
+        let scheduleData = {};
+
+        // 7/30 〜 8/28 の日程生成
+        const DATES = [];
+        let current = new Date(2026, 6, 30);
+        const end = new Date(2026, 7, 28);
+        while (current <= end) {
+            const m = current.getMonth() + 1;
+            const d = current.getDate();
+            const dayOfWeek = ["日", "月", "火", "水", "木", "金", "土"][current.getDay()];
+            DATES.push(`${m}/${d}(${dayOfWeek})`);
+            current.setDate(current.getDate() + 1);
+        }
+
+        window.startInput = function() {
+            const nameInput = document.getElementById('user-name').value.trim();
+            if (!nameInput) {
+                alert("名前を入力してください");
+                return;
+            }
+            currentUser = nameInput;
+            document.getElementById('welcome-msg').innerText = `👤 ${currentUser} さんの画面`;
+            document.getElementById('name-screen').classList.add('hidden');
+            document.getElementById('app-screen').classList.remove('hidden');
+            
+            listenToDatabase();
+        };
+
+        function listenToDatabase() {
+            const docRef = doc(db, "schedules", "group_data");
+            onSnapshot(docRef, (docSnap) => {
+                if (docSnap.exists()) {
+                    scheduleData = docSnap.data();
+                } else {
+                    scheduleData = {};
+                }
+                renderTable();
+            });
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('schedule-tbody');
+            tbody.innerHTML = '';
+
+            DATES.forEach(date => {
+                const tr = document.createElement('tr');
+                let html = `<td class="date-col">${date}</td>`;
+                
+                TIMES.forEach(time => {
+                    const key = `${date}_${time}`.replace(/[\/\(\)]/g, '');
+                    const attendees = scheduleData[key] || [];
+                    const isOk = attendees.includes(currentUser);
+                    
+                    const symbol = isOk ? "○" : "×";
+                    const bgClass = isOk ? "state-ok" : "state-ng";
+                    const memberText = attendees.length > 0 ? attendees.join(', ') : '-';
+
+                    html += `
+                        <td>
+                            <div class="cell-btn ${bgClass}" onclick="toggleCell('${key}')">
+                                ${symbol}
+                                <div class="members-list">${memberText}</div>
+                            </div>
+                        </td>
+                    `;
+                });
+
+                tr.innerHTML = html;
+                tbody.appendChild(tr);
+            });
+        }
+
+        window.toggleCell = async function(key) {
+            if (!scheduleData[key]) scheduleData[key] = [];
+
+            const index = scheduleData[key].indexOf(currentUser);
+            if (index > -1) {
+                scheduleData[key].splice(index, 1);
+            } else {
+                scheduleData[key].push(currentUser);
+            }
+
+            const docRef = doc(db, "schedules", "group_data");
+            await setDoc(docRef, scheduleData);
+        };
+    </script>
+</head>
+<body>
+
+    <!-- 1. 名前入力画面 -->
+    <div id="name-screen" class="card">
+        <h1>📝 メンバー入力</h1>
+        <label>あなたの名前を入力してください</label>
+        <input type="text" id="user-name" placeholder="例：たろう">
+        <button onclick="startInput()">入力画面へ進む</button>
+    </div>
+
+    <!-- 2. メイン画面 -->
+    <div id="app-screen" class="card hidden">
+        <h2 id="welcome-msg" style="font-size:1.1rem; margin:0;"></h2>
+        <p style="font-size:0.8rem; color:#666; margin:8px 0;">枠をタップすると「○ / ×」が切り替わり、<b>全員の画面に即時共有</b>されます。</p>
+
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 25%;">日程</th>
+                        <th>21:00~</th>
+                        <th>22:00~</th>
+                        <th>23:00~</th>
+                        <th>24:00~</th>
+                    </tr>
+                </thead>
+                <tbody id="schedule-tbody"></tbody>
+            </table>
+        </div>
+    </div>
+
+</body>
+</html>
